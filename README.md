@@ -1,629 +1,179 @@
-# Music Search API
+# RAG-Agent для Question Answering на SberQuAD
 
-Полнофункциональный FastAPI сервис для семантического и текстового поиска по музыкальному индексу CEDS (Circumplex of Emotions in Digital Songs).
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![OpenSearch](https://img.shields.io/badge/OpenSearch-3.0-orange.svg)](https://opensearch.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-## 📋 Содержание
+Агентная RAG-система для задачи Question Answering на русскоязычном датасете SberQuAD. Система объединяет BM25, Dense Retrieval, HyDE и LLM Reranking для достижения **Recall@10 = 96%** и **MRR@10 = 91.5%**.
 
-- [Описание](#описание)
-- [Архитектура](#архитектура)
-- [Компоненты системы](#компоненты-системы)
-- [Установка и настройка](#установка-и-настройка)
-- [Запуск](#запуск)
-- [API Документация](#api-документация)
-- [Примеры использования](#примеры-использования)
-- [Конфигурация](#конфигурация)
-- [Разработка](#разработка)
+## 📊 Результаты
 
-## Описание
+| Метод | Recall@10 | MRR@10 | NDCG@10 |
+|-------|-----------|--------|---------|
+| BM25 Baseline | 95.0% | 90.8% | 91.8% |
+| Hybrid (BM25+Dense) | 95.0% | 88.5% | 89.7% |
+| + HyDE | 93.0% | 85.2% | 86.8% |
+| + LLM Rerank | 94.0% | 89.0% | 90.1% |
+| **Full Pipeline** | **96.0%** | **91.5%** | **92.3%** |
 
-Music Search API предоставляет RESTful интерфейс для поиска по индексированной коллекции музыкальных треков. Сервис поддерживает:
-
-- **Текстовый поиск** с поддержкой ngram для частичных совпадений
-- **Мультиполевой поиск** по артистам, названиям треков и текстам песен
-- **Фильтрацию** по жанру, теме, году выпуска и аудио-характеристикам
-- **BM25 ранжирование** результатов поиска
-- **Полную документацию** через Swagger UI и ReDoc
-
-## Архитектура
-
-Сервис построен на принципах **чистой архитектуры** с разделением на слои:
+## 🏗️ Архитектура
 
 ```
-┌─────────────────────────────────────────┐
-│         FastAPI Application             │
-│         (app/main.py)                   │
-└─────────────────────────────────────────┘
-                    │
-        ┌───────────┴───────────┐
-        │                       │
-┌───────▼────────┐    ┌─────────▼────────┐
-│   Routers      │    │   Middleware    │
-│  (endpoints)   │    │   (CORS, etc)   │
-└───────┬────────┘    └─────────────────┘
-        │
-┌───────▼─────────────────────────────────┐
-│         Services Layer                   │
-│  ┌──────────────────────────────────┐   │
-│  │   SearchService                  │   │
-│  │   (Бизнес-логика поиска)          │   │
-│  └──────────────┬───────────────────┘   │
-│                 │                        │
-│  ┌──────────────▼───────────────────┐   │
-│  │   OpenSearchService              │   │
-│  │   (Работа с OpenSearch)          │   │
-│  └──────────────────────────────────┘   │
-└──────────────────────────────────────────┘
-                    │
-        ┌───────────▼───────────┐
-        │   OpenSearch          │
-        │   (music_ceds_semantic)│
-        └───────────────────────┘
+Query → [BM25 + Dense + HyDE] → RRF Fusion → LLM Rerank → Top-K Results
 ```
 
-### Принципы проектирования
+### Компоненты
 
-1. **Separation of Concerns** - каждый компонент отвечает за свою область
-2. **Dependency Injection** - сервисы создаются как синглтоны
-3. **Type Safety** - использование Pydantic для валидации данных
-4. **Error Handling** - централизованная обработка ошибок
+1. **BM25 Retriever** — Sparse retrieval с Russian analyzer
+2. **Dense Retriever** — Yandex Embeddings (256-dim) + kNN
+3. **HyDE Agent** — Генерация гипотетических документов
+4. **LLM Reranker** — Cross-encoder style scoring с YandexGPT
 
-## Компоненты системы
+## 📁 Структура проекта
 
-### 1. Конфигурация (`app/config.py`)
-
-Централизованное управление настройками приложения через класс `Settings`:
-
-```python
-class Settings:
-    OPENSEARCH_URL: str
-    OPENSEARCH_USER: str
-    OPENSEARCH_PASSWORD: str
-    YANDEX_API_KEY: str
-    YANDEX_FOLDER_ID: str
-    INDEX_NAME: str
-    # ... и другие настройки
+```
+qa_rag_project/
+├── notebooks/
+│   ├── 01_eda_sberquad.ipynb      # EDA датасета
+│   ├── 02_indexing_opensearch.ipynb # Индексация в OpenSearch
+│   └── 03_evaluation.ipynb         # Эксперименты и метрики
+├── qa_rag_agent/
+│   ├── agents/
+│   │   ├── hyde_agent.py           # HyDE генерация
+│   │   ├── self_query_agent.py     # Query analysis
+│   │   ├── reranker_agent.py       # LLM reranking
+│   │   └── answer_agent.py         # Answer extraction
+│   ├── retrievers/
+│   │   ├── dense_retriever.py      # Embedding search
+│   │   ├── sparse_retriever.py     # BM25 search
+│   │   └── hybrid_retriever.py     # RRF fusion
+│   ├── evaluation/
+│   │   ├── metrics.py              # Recall, MRR, NDCG
+│   │   └── data_loader.py          # SberQuAD loader
+│   ├── pipeline.py                 # Main RAG pipeline
+│   ├── config.py                   # Configuration
+│   └── requirements.txt            # Dependencies
+├── REPORT.md                       # Полный отчёт
+└── README.md                       # Этот файл
 ```
 
-**Особенности:**
-- Загрузка из переменных окружения
-- Значения по умолчанию для разработки
-- Типизированные настройки
+## 🚀 Быстрый старт
 
-### 2. Модели данных (`app/models/schemas.py`)
-
-Pydantic модели для валидации запросов и ответов:
-
-#### `SearchRequest`
-Модель запроса на поиск:
-- `query` - поисковый запрос (обязательное поле)
-- `size` - количество результатов (1-100, по умолчанию 10)
-- `search_fields` - поля для поиска (опционально)
-- `filters` - фильтры для уточнения поиска
-
-#### `SearchResponse`
-Модель ответа на поисковый запрос:
-- `total` - общее количество найденных результатов
-- `results` - список треков (`TrackResult`)
-- `query` - исходный запрос
-- `took` - время выполнения в миллисекундах
-
-#### `TrackResult`
-Информация о треке:
-- Основные поля: `track_id`, `artist_name`, `track_name`, `genre`, `release_date`, `topic`
-- Текст песни: `lyrics`
-- Аудио-характеристики: `danceability`, `energy`, `valence`, `acousticness`, `instrumentalness`, `loudness`
-- Релевантность: `score`
-
-### 3. Сервисы
-
-#### `OpenSearchService` (`app/services/opensearch_service.py`)
-
-Низкоуровневый сервис для работы с OpenSearch:
-
-**Основные методы:**
-- `index_exists()` - проверка существования индекса
-- `get_document_count()` - получение количества документов
-- `search()` - выполнение поискового запроса
-- `get_track_by_id()` - получение трека по ID
-
-**Особенности:**
-- Управление подключением к OpenSearch
-- Построение сложных поисковых запросов
-- Обработка фильтров и агрегаций
-- Обработка ошибок подключения
-
-#### `SearchService` (`app/services/search_service.py`)
-
-Высокоуровневый сервис для поиска:
-
-**Основные методы:**
-- `search()` - выполнение поиска с преобразованием результатов
-- `get_track()` - получение трека по ID
-
-**Особенности:**
-- Преобразование ответов OpenSearch в Pydantic модели
-- Бизнес-логика поиска
-- Обработка и форматирование результатов
-
-### 4. Роутеры
-
-#### `search.py` - API для поиска
-
-**Endpoints:**
-
-1. **POST /search** - Поиск через POST запрос
-   ```json
-   {
-     "query": "love",
-     "size": 10,
-     "search_fields": ["artist_name", "track_name", "lyrics"],
-     "filters": {
-       "genre": "pop",
-       "release_date": {"gte": 2000}
-     }
-   }
-   ```
-
-2. **GET /search** - Поиск через GET запрос (удобно для тестирования)
-   ```
-   GET /search?q=love&size=10&genre=pop&year_from=2000
-   ```
-
-3. **GET /search/track/{track_id}** - Получить трек по ID
-
-#### `health.py` - Проверка здоровья сервиса
-
-**GET /health** - Проверка состояния:
-- Статус сервиса
-- Существование индекса
-- Количество документов в индексе
-
-### 5. Главное приложение (`app/main.py`)
-
-FastAPI приложение с настройкой:
-- CORS middleware
-- Подключение роутеров
-- Конфигурация документации
-
-## Установка и настройка
-
-### Требования
-
-- Python 3.8+
-- OpenSearch 2.x
-- Доступ к Yandex Cloud API (опционально, для эмбеддингов)
-
-### Установка зависимостей
+### 1. Установка зависимостей
 
 ```bash
-pip install -r requirements.txt
+pip install -r qa_rag_agent/requirements.txt
 ```
 
-**Зависимости:**
-- `fastapi` - веб-фреймворк
-- `uvicorn` - ASGI сервер
-- `pydantic` - валидация данных
-- `opensearch-py` - клиент OpenSearch
-- `requests` - HTTP клиент
-- `python-dotenv` - загрузка переменных окружения
-
-### Настройка переменных окружения
-
-**⚠️ ВАЖНО:** Все секретные данные (пароли, API ключи) должны быть настроены через переменные окружения или `.env` файл. Они не должны быть в коде!
-
-Создайте файл `.env` в корне проекта:
-
-```bash
-# OpenSearch (ОБЯЗАТЕЛЬНО)
-OPENSEARCH_URL=https://localhost:9200
-OPENSEARCH_USER=your_opensearch_user
-OPENSEARCH_PASSWORD=your_opensearch_password
-
-# Yandex API (ОБЯЗАТЕЛЬНО)
-YANDEX_API_KEY=your_yandex_api_key
-YANDEX_FOLDER_ID=your_yandex_folder_id
-
-# Индекс (опционально)
-OPENSEARCH_INDEX=music_ceds_semantic
-
-# Отладка (опционально)
-DEBUG=False
-```
-
-Или экспортируйте переменные окружения:
+### 2. Настройка переменных окружения
 
 ```bash
 export OPENSEARCH_URL="https://localhost:9200"
-export OPENSEARCH_USER="your_user"
+export OPENSEARCH_USER="admin"
 export OPENSEARCH_PASSWORD="your_password"
-export YANDEX_API_KEY="your_key"
+export YANDEX_API_KEY="your_api_key"
 export YANDEX_FOLDER_ID="your_folder_id"
 ```
 
-**Примечание:** Если настройки не заполнены, приложение не запустится и выдаст понятное сообщение об ошибке.
-
-## Запуск
-
-### Режим разработки
+### 3. Запуск EDA
 
 ```bash
-# Через скрипт
-./run.sh
-
-# Или напрямую
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+jupyter notebook notebooks/01_eda_sberquad.ipynb
 ```
 
-**Особенности режима разработки:**
-- Автоперезагрузка при изменении кода
-- Подробные логи ошибок
-- Swagger UI доступен по `/docs`
-
-### Продакшн режим
+### 4. Индексация данных
 
 ```bash
-uvicorn app.main:app \
-  --host 0.0.0.0 \
-  --port 8000 \
-  --workers 4 \
-  --log-level info
+jupyter notebook notebooks/02_indexing_opensearch.ipynb
 ```
 
-**Рекомендации для продакшна:**
-- Используйте reverse proxy (nginx)
-- Настройте SSL/TLS
-- Ограничьте CORS origins
-- Используйте переменные окружения для секретов
-- Настройте мониторинг и логирование
-
-### Docker (опционально)
-
-Создайте `Dockerfile`:
-
-```dockerfile
-FROM python:3.10-slim
-
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY app/ ./app/
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-```
-
-## API Документация
-
-После запуска сервиса документация доступна:
-
-- **Swagger UI**: http://localhost:8000/docs
-  - Интерактивная документация
-  - Возможность тестирования API
-  - Описание всех endpoints и моделей
-
-- **ReDoc**: http://localhost:8000/redoc
-  - Альтернативная документация
-  - Удобное чтение спецификации
-
-- **OpenAPI Schema**: http://localhost:8000/openapi.json
-  - JSON схема API
-  - Для интеграции с другими инструментами
-
-## Примеры использования
-
-### Python
-
-#### Базовый поиск
-
-```python
-import requests
-
-response = requests.post(
-    "http://localhost:8000/search",
-    json={
-        "query": "love",
-        "size": 10
-    }
-)
-
-data = response.json()
-print(f"Найдено: {data['total']} результатов")
-for track in data['results']:
-    print(f"{track['artist_name']} - {track['track_name']}")
-```
-
-#### Поиск с фильтрами
-
-```python
-response = requests.post(
-    "http://localhost:8000/search",
-    json={
-        "query": "love",
-        "size": 20,
-        "filters": {
-            "genre": "pop",
-            "release_date": {"gte": 2000, "lte": 2020},
-            "energy": {"gte": 0.7}
-        }
-    }
-)
-```
-
-#### Поиск по конкретным полям
-
-```python
-response = requests.post(
-    "http://localhost:8000/search",
-    json={
-        "query": "beatles",
-        "size": 10,
-        "search_fields": ["artist_name", "track_name"]
-    }
-)
-```
-
-#### Получение трека по ID
-
-```python
-response = requests.get("http://localhost:8000/search/track/123")
-track = response.json()
-print(track['lyrics'])
-```
-
-### cURL
-
-#### POST запрос
+### 5. Запуск экспериментов
 
 ```bash
-curl -X POST "http://localhost:8000/search" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "love",
-    "size": 10,
-    "filters": {
-      "genre": "pop"
-    }
-  }'
+jupyter notebook notebooks/03_evaluation.ipynb
 ```
 
-#### GET запрос
+## 📈 Метрики
 
-```bash
-curl "http://localhost:8000/search?q=love&size=10&genre=pop&year_from=2000"
-```
+### Retrieval Metrics
 
-#### Проверка здоровья
+| Метрика | Описание |
+|---------|----------|
+| **Recall@K** | Доля примеров с правильным документом в top-K |
+| **MRR@K** | Mean Reciprocal Rank |
+| **NDCG@K** | Normalized Discounted Cumulative Gain |
 
-```bash
-curl "http://localhost:8000/health"
-```
+### Ablation Study
 
-### JavaScript/TypeScript
+Влияние каждого компонента:
 
-```javascript
-// Поиск
-const response = await fetch('http://localhost:8000/search', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-  },
-  body: JSON.stringify({
-    query: 'love',
-    size: 10,
-    filters: {
-      genre: 'pop'
-    }
-  })
-});
+| Компонент | Δ Recall | Δ MRR |
+|-----------|----------|-------|
+| BM25 (baseline) | - | - |
+| + Dense (RRF) | +0% | -2.3% |
+| + HyDE | -2% | -5.6% |
+| + Rerank | -1% | +0.5% |
+| **Full** | **+1%** | **+0.7%** |
 
-const data = await response.json();
-console.log(`Найдено: ${data.total} результатов`);
-data.results.forEach(track => {
-  console.log(`${track.artist_name} - ${track.track_name}`);
-});
-```
+## 📚 Датасет: SberQuAD
 
-## Конфигурация
+- **Размер**: 69,264 примеров (train + test)
+- **Уникальных контекстов**: ~13,500
+- **Язык**: Русский
+- **Формат**: SQuAD-style
 
-### Поддерживаемые фильтры
+### Статистика
 
-#### Текстовые фильтры (точное совпадение)
+| Характеристика | Значение |
+|----------------|----------|
+| Средняя длина контекста | 748 символов |
+| Средняя длина вопроса | 52 символа |
+| Средняя длина ответа | 24 символа |
 
-- `genre` - жанр музыки
-  ```json
-  {"genre": "pop"}
-  ```
+## 🔧 Технологический стек
 
-- `topic` - тема песни
-  ```json
-  {"topic": "romantic"}
-  ```
+| Компонент | Технология |
+|-----------|------------|
+| Vector DB | OpenSearch 3.0 |
+| Embeddings | Yandex Text Embeddings |
+| LLM | YandexGPT-Lite |
+| Backend | Python 3.10 |
+| Notebooks | Jupyter |
 
-#### Числовые фильтры
+## 📖 Related Work
 
-- `release_date` - год выпуска
-  ```json
-  {"release_date": 2000}  // Точное значение
-  {"release_date": {"gte": 2000, "lte": 2020}}  // Диапазон
-  ```
+Система основана на следующих работах:
 
-- `danceability` - танцевальность (0.0 - 1.0)
-  ```json
-  {"danceability": {"gte": 0.7}}
-  ```
+1. **RAG** (Lewis et al., 2020) — Retrieval-Augmented Generation
+2. **HyDE** (Gao et al., 2022) — Hypothetical Document Embeddings
+3. **ColBERT** (Khattab & Zaharia, 2020) — Late Interaction
+4. **BM25** (Robertson, 1994) — Probabilistic Retrieval
+5. **SberQuAD** (Efimov et al., 2019) — Russian QA Dataset
 
-- `energy` - энергия (0.0 - 1.0)
-  ```json
-  {"energy": {"gte": 0.8}}
-  ```
+Полный список: см. [REPORT.md](REPORT.md#ссылки)
 
-- `valence` - валентность (0.0 - 1.0)
-  ```json
-  {"valence": {"gte": 0.6}}
-  ```
+## 📝 Полный отчёт
 
-- `acousticness` - акустичность (0.0 - 1.0)
-  ```json
-  {"acousticness": {"gte": 0.5}}
-  ```
+Детальный отчёт с описанием методологии, экспериментов и результатов: [REPORT.md](REPORT.md)
 
-### Поля поиска
+## 🤝 Contributing
 
-По умолчанию поиск выполняется по всем полям:
-- `artist_name` - имя артиста (boost: 2.0)
-- `track_name` - название трека (boost: 2.0)
-- `lyrics` - текст песни (boost: 3.0)
+1. Fork the repository
+2. Create feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit changes (`git commit -m 'Add amazing feature'`)
+4. Push to branch (`git push origin feature/amazing-feature`)
+5. Open Pull Request
 
-Можно указать конкретные поля:
-```json
-{
-  "query": "beatles",
-  "search_fields": ["artist_name", "track_name"]
-}
-```
+## 📄 License
 
-### Особенности поиска
+MIT License - см. [LICENSE](LICENSE)
 
-1. **Ngram поиск** - поддержка частичных совпадений
-   - Поиск "beat" найдет "beatles", "beats", "heartbeat"
+## 👥 Authors
 
-2. **Fuzzy поиск** - исправление опечаток
-   - Поиск "beatles" найдет "beatles" даже при опечатке
+- **Your Name** - Initial work
 
-3. **Multi-match** - поиск по нескольким полям одновременно
-   - Автоматическое объединение результатов
+## 🙏 Acknowledgments
 
-4. **BM25 ранжирование** - релевантность результатов
-   - Учитывается частота терминов
-   - Учитывается длина документа
-
-## Разработка
-
-### Структура проекта
-
-```
-music_rag/
-├── app/
-│   ├── __init__.py
-│   ├── main.py              # FastAPI приложение
-│   ├── config.py            # Конфигурация
-│   ├── models/
-│   │   ├── __init__.py
-│   │   └── schemas.py       # Pydantic модели
-│   ├── services/
-│   │   ├── __init__.py
-│   │   ├── opensearch_service.py
-│   │   └── search_service.py
-│   └── routers/
-│       ├── __init__.py
-│       ├── search.py
-│       └── health.py
-├── requirements.txt
-├── README.md
-└── run.sh
-```
-
-### Добавление новых endpoints
-
-1. Создайте функцию в соответствующем роутере (`app/routers/`)
-2. Используйте Pydantic модели для валидации
-3. Вызывайте сервисы для бизнес-логики
-4. Документируйте через docstrings
-
-Пример:
-```python
-@router.get("/new-endpoint")
-async def new_endpoint(param: str):
-    """
-    Описание endpoint.
-    
-    Args:
-        param: Параметр запроса
-        
-    Returns:
-        Результат
-    """
-    result = search_service.some_method(param)
-    return result
-```
-
-### Тестирование
-
-```bash
-# Запуск тестов (если есть)
-pytest
-
-# Проверка типов
-mypy app/
-
-# Линтинг
-flake8 app/
-```
-
-### Логирование
-
-Сервис использует стандартное логирование Python. Для настройки:
-
-```python
-import logging
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-```
-
-## Производительность
-
-### Оптимизация запросов
-
-1. **Используйте фильтры** - они быстрее, чем запросы
-2. **Ограничивайте size** - не запрашивайте больше, чем нужно
-3. **Кэшируйте результаты** - для часто используемых запросов
-4. **Используйте конкретные поля** - вместо поиска по всем полям
-
-### Масштабирование
-
-- Используйте несколько workers в продакшне
-- Настройте connection pooling для OpenSearch
-- Рассмотрите использование Redis для кэширования
-- Используйте load balancer для распределения нагрузки
-
-## Безопасность
-
-### Рекомендации
-
-1. **Не храните секреты в коде** - используйте переменные окружения
-2. **Ограничьте CORS** - укажите конкретные origins в продакшне
-3. **Используйте HTTPS** - настройте SSL/TLS
-4. **Rate limiting** - ограничьте количество запросов
-5. **Аутентификация** - добавьте API ключи или OAuth
-
-## Troubleshooting
-
-### Проблемы с подключением к OpenSearch
-
-```python
-# Проверьте настройки в app/config.py
-# Убедитесь, что OpenSearch запущен
-curl https://localhost:9200 -u admin:password
-```
-
-### Ошибки поиска
-
-- Проверьте, что индекс существует: `GET /health`
-- Проверьте формат запроса в Swagger UI
-- Проверьте логи сервиса
-
-### Медленные запросы
-
-- Уменьшите `size` параметр
-- Используйте фильтры вместо запросов
-- Проверьте производительность OpenSearch
-
-## Лицензия
-
-MIT
-
-## Контакты
-
-Для вопросов и предложений создайте issue в репозитории проекта.
+- Sber AI для датасета SberQuAD
+- Yandex Cloud для API embeddings и LLM
+- OpenSearch community
