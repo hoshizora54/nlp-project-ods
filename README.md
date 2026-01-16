@@ -170,7 +170,7 @@ MIT License - см. [LICENSE](LICENSE)
 
 ## 👥 Authors
 
-- **Your Name** - Initial work
+- **Fedorov Makar** - Initial work
 
 ## 🙏 Acknowledgments
 
